@@ -1,0 +1,15 @@
+# .env
+.env
+.env.*
+!.env.example
+
+# Node modules
+node_modules/
+
+# SvelteKit build output
+.svelte-kit/
+build/
+
+# OS metadata
+.DS_Store
+Thumbs.db
