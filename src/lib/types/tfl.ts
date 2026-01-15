@@ -101,7 +101,7 @@ export interface BusState {
 	position: LatLng;
 	bearing: number;
 	destination: string;
-	destinationType: 'walthamstow' | 'oxford-circus' | 'other';
+	destinationType: 'outbound' | 'inbound' | 'other';
 	nextStop: string;
 	timeToStation: number;
 }

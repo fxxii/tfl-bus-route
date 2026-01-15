@@ -1,8 +1,13 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
+
 	interface Props {
 		busCount?: number;
 		walthamstowCount?: number;
 		oxfordCount?: number;
+		// Labels for the two directions (defaults to original names for backward compat)
+		walthamstowLabel?: string; 
+		oxfordLabel?: string;
 		routeName?: string;
 		lastUpdate?: Date | null;
 		isLoading?: boolean;
@@ -11,12 +16,15 @@
 		showOxford?: boolean;
 		onToggleWalthamstow?: () => void;
 		onToggleOxford?: () => void;
+		onClickRoute?: () => void;
 	}
 	
 	let { 
 		busCount = 0,
 		walthamstowCount = 0,
 		oxfordCount = 0,
+		walthamstowLabel = 'Walthamstow',
+		oxfordLabel = 'Oxford Circus',
 		routeName = '', 
 		lastUpdate = null,
 		isLoading = false,
@@ -24,7 +32,8 @@
 		showWalthamstow = true,
 		showOxford = true,
 		onToggleWalthamstow,
-		onToggleOxford
+		onToggleOxford,
+		onClickRoute
 	}: Props = $props();
 	
 	function formatTime(date: Date): string {
@@ -33,6 +42,14 @@
 			minute: '2-digit',
 			second: '2-digit'
 		});
+	}
+
+	function handleClickRoute() {
+		if (onClickRoute) {
+			onClickRoute();
+		} else {
+			goto('/');
+		}
 	}
 </script>
 
@@ -48,20 +65,16 @@
 	</div>
 	
 	<div class="stats">
-		{#if isLoading}
-			<div class="stat loading">
-				<span class="spinner"></span>
-				<span>Loading...</span>
+		{#if !isLoading && !error && routeName}
+			<!-- svelte-ignore a11y_click_events_have_key_events -->
+			<div class="stat hero clickable" onclick={handleClickRoute} role="button" tabindex="0">
+				<span class="value">{routeName.replace('Route ', '')}</span>
+				<span class="label">Route 🔍</span>
 			</div>
 		{:else if error}
 			<div class="stat error">
 				<span class="icon">⚠️</span>
 				<span>{error}</span>
-			</div>
-		{:else}
-			<div class="stat">
-				<span class="value">{busCount}</span>
-				<span class="label">Active Buses</span>
 			</div>
 		{/if}
 	</div>
@@ -77,7 +90,7 @@
 				onchange={onToggleWalthamstow}
 				class="sr-only"
 			/>
-			<span class="filter-label">Walthamstow ({walthamstowCount})</span>
+			<span class="filter-label">{walthamstowLabel}</span>
 		</label>
 		<label class="filter-item" class:dimmed={!showOxford}>
 			<span class="color-check oxford" class:checked={showOxford}>
@@ -89,15 +102,30 @@
 				onchange={onToggleOxford}
 				class="sr-only"
 			/>
-			<span class="filter-label">Oxford Circus ({oxfordCount})</span>
+			<span class="filter-label">{oxfordLabel}</span>
 		</label>
 	</div>
 	
-	{#if lastUpdate}
-		<div class="last-update">
-			Updated {formatTime(lastUpdate)}
-		</div>
-	{/if}
+	<div class="status-footer">
+		{#if !isLoading}
+			<div class="active-buses">
+				<span class="dot-indicator"></span>
+				{busCount} active buses
+			</div>
+		{:else}
+			<div class="loading-state">
+				<span class="spinner"></span>
+				Loading buses...
+			</div>
+		{/if}
+		
+		{#if lastUpdate}
+			<div class="separator">•</div>
+			<div class="last-update">
+				{formatTime(lastUpdate)}
+			</div>
+		{/if}
+	</div>
 </div>
 
 <style>
@@ -106,124 +134,100 @@
 		top: var(--spacing-md);
 		left: var(--spacing-md);
 		z-index: 100;
-		padding: var(--spacing-md);
-		border-radius: var(--radius-lg);
-		min-width: 200px;
+		padding: var(--spacing-lg);
+		border-radius: 24px;
+		min-width: 240px;
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+		background: rgba(15, 23, 42, 0.6);
+		backdrop-filter: blur(12px);
+		border: 1px solid rgba(255, 255, 255, 0.08);
+		box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
 	}
 	
 	.header {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		margin-bottom: var(--spacing-md);
-		padding-bottom: var(--spacing-sm);
-		border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-	}
-	
-	.logo {
-		display: flex;
-		align-items: center;
-		gap: var(--spacing-sm);
-	}
-	
-	.logo .icon {
-		font-size: 1.25rem;
-	}
-	
-	.title {
-		font-weight: 600;
-		font-size: 1rem;
-		background: linear-gradient(135deg, var(--color-accent-primary), var(--color-accent-secondary));
-		-webkit-background-clip: text;
-		-webkit-text-fill-color: transparent;
-		background-clip: text;
-	}
-	
-	.route-badge {
-		background: var(--color-accent-primary);
-		color: white;
-		padding: 0.15rem 0.5rem;
-		border-radius: var(--radius-sm);
-		font-size: 0.75rem;
-		font-weight: 600;
+		display: none; /* Hide old header */
 	}
 	
 	.stats {
 		display: flex;
-		gap: var(--spacing-lg);
-		margin-bottom: var(--spacing-md);
+		justify-content: center;
 	}
 	
-	.stat {
+	.stat.hero {
 		display: flex;
 		flex-direction: column;
-		gap: 0.125rem;
-	}
-	
-	.stat .value {
-		font-size: 1.5rem;
-		font-weight: 700;
-		color: var(--color-text-primary);
-	}
-	
-	.stat .label {
-		font-size: 0.7rem;
-		color: var(--color-text-secondary);
-		text-transform: uppercase;
-		letter-spacing: 0.05em;
-	}
-	
-	.stat.loading, .stat.error {
-		flex-direction: row;
 		align-items: center;
-		gap: var(--spacing-sm);
+		line-height: 1;
 	}
 	
-	.spinner {
-		width: 16px;
-		height: 16px;
-		border: 2px solid var(--color-text-secondary);
-		border-top-color: var(--color-accent-primary);
-		border-radius: 50%;
-		animation: spin 1s linear infinite;
+	.stat.hero .value {
+		font-size: 3.5rem;
+		font-weight: 800;
+		background: linear-gradient(135deg, white, #94a3b8);
+		-webkit-background-clip: text;
+		-webkit-text-fill-color: transparent;
+		background-clip: text;
+		color: white; /* fallback */
+		letter-spacing: -0.05em;
 	}
 	
-	@keyframes spin {
-		to { transform: rotate(360deg); }
+	.stat.hero .label {
+		font-size: 0.8rem;
+		color: #64748b;
+		text-transform: uppercase;
+		letter-spacing: 0.2em;
+		font-weight: 600;
+		margin-top: 0.25rem;
+	}
+	
+	.stat.hero.clickable {
+		cursor: pointer;
+		transition: transform 0.2s, opacity 0.2s;
+	}
+	
+	.stat.hero.clickable:hover {
+		transform: scale(1.05);
+		opacity: 0.9;
+	}
+	
+	.stat.hero.clickable:hover .value {
+		text-shadow: 0 0 20px rgba(59, 130, 246, 0.5);
 	}
 	
 	.stat.error {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
 		color: var(--color-warning);
 	}
 	
 	.filters {
 		display: flex;
 		flex-direction: column;
-		gap: var(--spacing-sm);
-		padding-top: var(--spacing-sm);
-		border-top: 1px solid rgba(255, 255, 255, 0.1);
+		gap: 0.75rem;
+		padding: 1rem 0;
+		border-top: 1px solid rgba(255, 255, 255, 0.06);
+		border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 	}
 	
 	.filter-item {
 		display: flex;
 		align-items: center;
-		gap: var(--spacing-sm);
-		font-size: 0.85rem;
-		color: var(--color-text-primary);
+		gap: 0.75rem;
+		font-size: 0.9rem;
+		color: #e2e8f0;
 		cursor: pointer;
 		transition: opacity 0.2s;
 	}
 	
 	.filter-item:hover {
-		opacity: 0.85;
+		opacity: 0.9;
 	}
 	
 	.filter-item.dimmed {
 		opacity: 0.5;
-	}
-	
-	.filter-item.dimmed .color-check {
-		opacity: 0.4;
 	}
 	
 	.sr-only {
@@ -240,7 +244,7 @@
 	.color-check {
 		width: 20px;
 		height: 20px;
-		border-radius: 4px;
+		border-radius: 6px;
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -248,32 +252,78 @@
 		font-weight: bold;
 		color: white;
 		transition: all 0.2s;
+		box-shadow: 0 2px 4px rgba(0,0,0,0.1);
 	}
 	
 	.color-check.walthamstow {
 		background: #3b82f6;
-		box-shadow: 0 0 8px rgba(59, 130, 246, 0.4);
 	}
 	
 	.color-check.oxford {
 		background: #f59e0b;
-		box-shadow: 0 0 8px rgba(245, 158, 11, 0.4);
 	}
 	
 	.color-check:not(.checked) {
 		opacity: 0.3;
+		background: #334155; /* Neutral when unchecked */
+		box-shadow: none;
 	}
 	
 	.filter-label {
 		flex: 1;
+		font-weight: 500;
+	}
+	
+	.status-footer {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+		font-size: 0.75rem;
+		color: #94a3b8;
+	}
+	
+	.active-buses {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		color: #cbd5e1;
+		font-weight: 500;
+	}
+	
+	.dot-indicator {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: #10b981;
+		box-shadow: 0 0 8px rgba(16, 185, 129, 0.4);
+	}
+	
+	.loading-state {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	
+	.spinner {
+		width: 12px;
+		height: 12px;
+		border: 2px solid rgba(255,255,255,0.1);
+		border-top-color: #3b82f6;
+		border-radius: 50%;
+		animation: spin 1s linear infinite;
+	}
+	
+	@keyframes spin {
+		to { transform: rotate(360deg); }
+	}
+	
+	.separator {
+		opacity: 0.3;
 	}
 	
 	.last-update {
-		margin-top: var(--spacing-sm);
-		padding-top: var(--spacing-sm);
-		font-size: 0.65rem;
-		color: var(--color-text-secondary);
-		text-align: right;
 		opacity: 0.7;
+		font-variant-numeric: tabular-nums;
 	}
 </style>

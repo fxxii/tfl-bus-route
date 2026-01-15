@@ -2,8 +2,6 @@
 
 A real-time visualization of London Bus Route 55, featuring smooth position interpolation ("Phantom Link") to estimate bus locations between data updates. Built with SvelteKit, MapLibre GL JS, and the TfL Unified API.
 
-![Project Preview](https://via.placeholder.com/800x400?text=Bus+Visualization+Preview)
-
 ## 🌟 Features
 
 - **Real-Time Tracking**: LIVE data from Transport for London (TfL) for Route 55.
