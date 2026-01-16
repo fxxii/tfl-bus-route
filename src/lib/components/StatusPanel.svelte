@@ -17,6 +17,8 @@
 		onToggleWalthamstow?: () => void;
 		onToggleOxford?: () => void;
 		onClickRoute?: () => void;
+		secondaryRouteName?: string;
+		onClearComparison?: () => void;
 	}
 	
 	let { 
@@ -33,7 +35,9 @@
 		showOxford = true,
 		onToggleWalthamstow,
 		onToggleOxford,
-		onClickRoute
+		onClickRoute,
+		secondaryRouteName,
+		onClearComparison
 	}: Props = $props();
 	
 	function formatTime(date: Date): string {
@@ -59,18 +63,28 @@
 			<span class="icon">🚌</span>
 			<span class="title">Bus Tracker</span>
 		</div>
-		{#if routeName}
-			<span class="route-badge">{routeName}</span>
-		{/if}
 	</div>
+	
+	{#if secondaryRouteName}
+		<div class="route-comparison">
+			{#if routeName}
+				<button class="route-badge main" onclick={handleClickRoute} title="Change Route">
+					{routeName}
+				</button>
+			{/if}
+			<span class="vs">vs</span>
+			<span class="route-badge secondary">{secondaryRouteName}</span>
+			<button class="clear-btn" onclick={onClearComparison} title="Clear comparison">✕</button>
+		</div>
+	{/if}
 	
 	<div class="stats">
 		{#if !isLoading && !error && routeName}
 			<!-- svelte-ignore a11y_click_events_have_key_events -->
-			<div class="stat hero clickable" onclick={handleClickRoute} role="button" tabindex="0">
-				<span class="value">{routeName.replace('Route ', '')}</span>
-				<span class="label">Route 🔍</span>
-			</div>
+		<div class="stat hero clickable" role="button" tabindex="0" onclick={handleClickRoute}>
+			<span class="value">{routeName.replace('Route ', '')}</span>
+			<span class="label">Route 🔍</span>
+		</div>
 		{:else if error}
 			<div class="stat error">
 				<span class="icon">⚠️</span>
@@ -146,8 +160,107 @@
 		box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
 	}
 	
+	.compare-btn {
+		background: rgba(255, 255, 255, 0.1);
+		border: 1px solid rgba(255, 255, 255, 0.2);
+		color: #e2e8f0;
+		padding: 0.5rem;
+		border-radius: 8px;
+		cursor: pointer;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+		font-weight: 600;
+		transition: all 0.2s;
+	}
+	
+	.compare-btn:hover {
+		background: rgba(255, 255, 255, 0.2);
+		border-color: rgba(255, 255, 255, 0.4);
+	}
+	
 	.header {
-		display: none; /* Hide old header */
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding-bottom: 1rem;
+		border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+	}
+
+	.logo {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		font-weight: 700;
+		color: white;
+		font-size: 1.1rem;
+	}
+
+	.route-badge {
+		background: var(--color-primary, #ef4444);
+		color: white;
+		padding: 0.25rem 0.75rem;
+		border-radius: 999px;
+		font-weight: 700;
+		font-size: 0.9rem;
+		border: none;
+		cursor: pointer;
+		transition: transform 0.2s;
+	}
+	
+	.route-badge.main:hover {
+		transform: scale(1.05);
+	}
+
+	.comparison-badge {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
+	.vs {
+		color: #94a3b8;
+		font-size: 0.8rem;
+		font-weight: 600;
+		font-style: italic;
+	}
+
+	.route-badge.secondary {
+		background: #8b5cf6; /* Violet for secondary */
+		font-size: 0.8rem;
+		padding: 0.2rem 0.6rem;
+		cursor: default;
+	}
+
+	.clear-btn {
+		background: none;
+		border: none;
+		color: #94a3b8;
+		cursor: pointer;
+		padding: 2px;
+		border-radius: 50%;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 20px;
+		height: 20px;
+		font-size: 0.8rem;
+		transition: all 0.2s;
+	}
+
+	.clear-btn:hover {
+		background: rgba(255,255,255,0.1);
+		color: white;
+	}
+
+	.route-comparison {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+		padding-bottom: 0.75rem;
+		border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 	}
 	
 	.stats {

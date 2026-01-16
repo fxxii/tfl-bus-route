@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
+	import { goto } from '$app/navigation';
 	import maplibregl from 'maplibre-gl';
 	import BusMap from '$lib/components/BusMap.svelte';
 	import StatusPanel from '$lib/components/StatusPanel.svelte';
@@ -12,7 +13,10 @@
 	} from '$lib/utils/spline';
 	import SearchPanel from '$lib/components/SearchPanel.svelte';
 	import { fade, fly } from 'svelte/transition';
-	
+	import { ThreeLayer } from '$lib/components/ThreeLayer';
+	import { getThemeBasedOnTime, type Theme } from '$lib/utils/time';
+	import DepartureBoard from '$lib/components/DepartureBoard.svelte';
+
 	let { data } = $props();
 	
 	// Reactively update lineId when navigation changes
@@ -21,8 +25,127 @@
 	// UI State
 	let showSearch = $state(false);
 	
+	// Comparison State
+	let secondaryLineId = $state('');
+	let secondaryOutboundRoute: RouteGeometry | undefined = $state();
+	let secondaryInboundRoute: RouteGeometry | undefined = $state();
+	let secondaryBuses: BusState[] = $state([]);
+	
 	function toggleSearch() {
 		showSearch = !showSearch;
+	}
+
+	function handleClearComparison() {
+		secondaryLineId = '';
+		secondaryOutboundRoute = undefined;
+		secondaryInboundRoute = undefined;
+		secondaryBuses = [];
+	}
+
+	async function handleRouteSelect(routeId: string, mode: 'switch' | 'compare') {
+		showSearch = false;
+		
+		// Switch mode: navigate to the new route
+		if (mode === 'switch') {
+			goto(`/bus/${routeId}`);
+			return;
+		}
+		
+		// Compare mode: add as secondary route
+		secondaryLineId = routeId;
+		
+		try {
+			const [out, inside] = await Promise.all([
+				fetch(`/api/tfl/route?lineId=${routeId}&direction=outbound`).then(r => r.json()),
+				fetch(`/api/tfl/route?lineId=${routeId}&direction=inbound`).then(r => r.json())
+			]);
+			secondaryOutboundRoute = out;
+			secondaryInboundRoute = inside;
+			
+			// Process splines for secondary route
+			if (secondaryOutboundRoute?.lineStrings) {
+				const processed = processRouteGeometry(secondaryOutboundRoute);
+				secOutSpline = processed.spline;
+				secOutDistances = processed.distances;
+				secOutStopIndices = processed.stopIndices;
+			}
+			
+			if (secondaryInboundRoute?.lineStrings) {
+				const processed = processRouteGeometry(secondaryInboundRoute);
+				secInSpline = processed.spline;
+				secInDistances = processed.distances;
+				secInStopIndices = processed.stopIndices;
+			}
+			
+			// Initial fetch
+			updateSecondaryBuses();
+			
+		} catch (e) {
+			console.error('Failed to load comparison route', e);
+		}
+	}
+	
+	async function updateSecondaryBuses() {
+		if (!secondaryLineId) return;
+		
+		try {
+			const res = await fetch(`/api/tfl/arrivals?lineId=${secondaryLineId}`);
+			if (res.ok) {
+				const arrivals = await res.json();
+				const newSecBuses: BusState[] = [];
+				const vehicleArrivals = new Map<string, ArrivalPrediction>();
+				
+				arrivals.forEach((a: ArrivalPrediction) => {
+					const existing = vehicleArrivals.get(a.vehicleId);
+					if (!existing || a.timeToStation < existing.timeToStation) {
+						vehicleArrivals.set(a.vehicleId, a);
+					}
+				});
+				
+				for (const p of vehicleArrivals.values()) {
+					const isOutbound = p.direction === 'outbound';
+					const spline = isOutbound ? secOutSpline : secInSpline;
+					const dists = isOutbound ? secOutDistances : secInDistances;
+					const stopIndices = isOutbound ? secOutStopIndices : secInStopIndices;
+					const route = isOutbound ? secondaryOutboundRoute : secondaryInboundRoute;
+					
+					if (!spline.length || !route) continue;
+					
+					const stopSeqIndex = route.stopPointSequences[0].stopPoint.findIndex(
+						(s: any) => s.id === p.naptanId
+					);
+					
+					if (stopSeqIndex >= 0) {
+						const { position, bearing } = estimateBusPosition(
+							spline,
+							dists,
+							stopIndices[stopSeqIndex],
+							p.timeToStation
+						);
+						
+						newSecBuses.push({
+							vehicleId: p.vehicleId,
+							lineId: p.lineId,
+							direction: p.direction,
+							destinationName: p.destinationName,
+							timeToStation: p.timeToStation,
+							destinationType: isOutbound ? 'outbound-secondary' : 'inbound-secondary',
+							position,
+							bearing
+						});
+					}
+				}
+				secondaryBuses = newSecBuses;
+			}
+		} catch (e) {
+			console.error('Error updating secondary buses', e);
+		}
+	}
+	
+	let selectedStop: { id: string, name: string } | null = $state(null);
+	
+	function handleStopClick(stop: { id: string, name: string }) {
+		selectedStop = stop;
 	}
 	
 	// Route state - both directions
@@ -30,7 +153,9 @@
 	let inboundRoute: RouteGeometry | undefined = $state();
 	let buses: BusState[] = $state([]);
 	let map: maplibregl.Map | undefined = $state();
+	let threeLayer: ThreeLayer | undefined = $state();
 	let lastUpdate: Date | null = $state(null);
+	let theme: Theme = $state('cyberpunk');
 	let isLoading = $state(true);
 	let error: string | null = $state(null);
 	
@@ -48,42 +173,43 @@
 	let inboundDistances: number[] = [];
 	let inboundStopIndices: number[] = [];
 	
+	// Secondary Spline data
+	let secOutSpline: LatLng[] = [];
+	let secOutDistances: number[] = [];
+	let secOutStopIndices: number[] = [];
+	
+	let secInSpline: LatLng[] = [];
+	let secInDistances: number[] = [];
+	let secInStopIndices: number[] = [];
+
 	// Config
 	const POLL_INTERVAL = 15000;
-	
-	// Destination colors - accessible color scheme
-	// Blue = Outbound, Amber = Inbound
-	const DESTINATION_COLORS = {
-		'outbound': { fill: '#3b82f6', stroke: '#1d4ed8' },     // Blue
-		'inbound': { fill: '#f59e0b', stroke: '#d97706' },      // Amber
-		'other': { fill: '#6b7280', stroke: '#374151' }         // Gray
-	};
+
+	function processRouteGeometry(route: RouteGeometry) {
+		const spline = createSplinePath(route.lineStrings);
+		const distances = calculatePathDistances(spline);
+		const stopIndices = route.stopPointSequences[0].stopPoint.map(stop => {
+			let closestDist = Infinity;
+			let closestIndex = 0;
+			for (let i = 0; i < spline.length; i++) {
+				const dy = stop.lat - spline[i].lat;
+				const dx = stop.lon - spline[i].lng;
+				const d = dx*dx + dy*dy;
+				if (d < closestDist) {
+					closestDist = d;
+					closestIndex = i;
+				}
+			}
+			return closestIndex;
+		});
+		
+		return { spline, distances, stopIndices };
+	}
 	
 	// Derived generic destination names (e.g. "Walthamstow Central")
 	// We'll capture these from the route data once loaded
 	let outboundDestinationName = $state('Outbound');
 	let inboundDestinationName = $state('Inbound');
-	
-	function loadArrowIcon(mapInstance: maplibregl.Map, id: string, fillColor: string, strokeColor: string): Promise<void> {
-		return new Promise((resolve) => {
-			const svg = `
-				<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
-					<path d="M24 4 L38 36 L24 28 L10 36 Z" 
-						fill="${fillColor}" 
-						stroke="${strokeColor}" 
-						stroke-width="2" 
-						stroke-linejoin="round"/>
-				</svg>
-			`;
-			const img = new Image(48, 48);
-			img.onload = () => {
-				mapInstance.addImage(id, img);
-				resolve();
-			};
-			img.onerror = () => resolve();
-			img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-		});
-	}
 	
 	// Close search when route changes
 	$effect(() => {
@@ -96,6 +222,7 @@
 	let pollId: any;
 	
 	onMount(() => {
+		theme = getThemeBasedOnTime();
 		// Initial load is handled by effect
 		return () => {
 			if (pollId) clearInterval(pollId);
@@ -148,7 +275,13 @@
 			console.log(`[App] Routes loaded for ${lineId}`);
 			
 			await pollArrivals();
-			pollId = setInterval(pollArrivals, POLL_INTERVAL);
+			// Also update secondary buses if a comparison is active
+			await updateSecondaryBuses();
+			
+			pollId = setInterval(() => {
+				pollArrivals();
+				updateSecondaryBuses();
+			}, POLL_INTERVAL);
 			
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Failed to load routes';
@@ -169,7 +302,9 @@
 			buses = processArrivals(arrivals);
 			lastUpdate = new Date();
 			
-			updateMapMarkers();
+			
+			// updateMapMarkers call removed
+
 			
 		} catch (e) {
 			console.error('[App] Arrivals poll error:', e);
@@ -252,63 +387,23 @@
 		return states;
 	}
 	
-	function updateMapMarkers() {
-		if (!map) return;
-		
-		const busSource = map.getSource('buses') as maplibregl.GeoJSONSource | undefined;
-		
-		if (!busSource) {
-			loadArrowIcon(map, 'arrow-outbound', DESTINATION_COLORS.outbound.fill, DESTINATION_COLORS.outbound.stroke);
-			loadArrowIcon(map, 'arrow-inbound', DESTINATION_COLORS.inbound.fill, DESTINATION_COLORS.inbound.stroke);
-			loadArrowIcon(map, 'arrow-other', DESTINATION_COLORS.other.fill, DESTINATION_COLORS.other.stroke);
-			
-			map.addSource('buses', {
-				type: 'geojson',
-				data: { type: 'FeatureCollection', features: [] }
-			});
-			
-			map.addLayer({
-				id: 'bus-markers',
-				type: 'symbol',
-				source: 'buses',
-				layout: {
-					'icon-image': [
-						'match',
-						['get', 'destinationType'],
-						'outbound', 'arrow-outbound',
-						'inbound', 'arrow-inbound',
-						'arrow-other'
-					],
-					'icon-size': 0.7,
-					'icon-rotate': ['get', 'bearing'],
-					'icon-rotation-alignment': 'map',
-					'icon-allow-overlap': true
-				}
-			});
-		}
-		
-		const busFeatures = buses.map(bus => ({
-			type: 'Feature' as const,
-			properties: { 
-				vehicleId: bus.vehicleId, 
-				bearing: bus.bearing,
-				destinationType: bus.destinationType,
-				destination: bus.destination
-			},
-			geometry: {
-				type: 'Point' as const,
-				coordinates: [bus.position.lng, bus.position.lat]
-			}
-		}));
-		
-		(map.getSource('buses') as maplibregl.GeoJSONSource)?.setData({
-			type: 'FeatureCollection',
-			features: busFeatures
-		});
-	}
-	
 	function handleMapReady(mapInstance: maplibregl.Map) {
 		map = mapInstance;
+		
+		// Initialize 3D layer
+		if (!threeLayer) {
+			threeLayer = new ThreeLayer();
+			// svelte-ignore ignore
+			map.addLayer(threeLayer as any);
+		}
+	}
+
+	function handleStyleLoaded(mapInstance: maplibregl.Map) {
+		if (threeLayer && !mapInstance.getLayer(threeLayer.id)) {
+			console.log('[App] Re-adding 3D layer after style change');
+			// svelte-ignore ignore
+			mapInstance.addLayer(threeLayer as any);
+		}
 	}
 	
 	// Filtered buses based on user selection
@@ -318,37 +413,15 @@
 		return true;
 	}));
 	
-	// Re-render markers when filter changes
+	// Re-render markers (3D) when filter or buses change
 	$effect(() => {
-		if (map && filteredBuses) {
-			updateMapMarkersFiltered();
+		if (threeLayer) {
+			// Merge primary and secondary buses for display
+			const allBuses = [...filteredBuses, ...secondaryBuses];
+			threeLayer.updateBuses(allBuses);
+			map?.triggerRepaint();
 		}
 	});
-	
-	function updateMapMarkersFiltered() {
-		if (!map) return;
-		const busSource = map.getSource('buses') as maplibregl.GeoJSONSource | undefined;
-		if (!busSource) return;
-		
-		const busFeatures = filteredBuses.map(bus => ({
-			type: 'Feature' as const,
-			properties: { 
-				vehicleId: bus.vehicleId, 
-				bearing: bus.bearing,
-				destinationType: bus.destinationType,
-				destination: bus.destination
-			},
-			geometry: {
-				type: 'Point' as const,
-				coordinates: [bus.position.lng, bus.position.lat]
-			}
-		}));
-		
-		busSource.setData({
-			type: 'FeatureCollection',
-			features: busFeatures
-		});
-	}
 </script>
 
 <svelte:head>
@@ -359,17 +432,23 @@
 	<BusMap 
 		outboundRoute={outboundRoute} 
 		inboundRoute={inboundRoute} 
+		secondaryOutboundRoute={secondaryOutboundRoute}
+		secondaryInboundRoute={secondaryInboundRoute}
+		{theme}
 		onMapReady={handleMapReady} 
+		onStyleLoaded={handleStyleLoaded}
+		onStopClick={handleStopClick}
 	/>
 	
 	<!-- Status Panel with Click Action -->
 	<StatusPanel 
-		busCount={filteredBuses.length}
-		walthamstowCount={buses.filter(b => b.destinationType === 'outbound').length}
-		oxfordCount={buses.filter(b => b.destinationType === 'inbound').length}
+		busCount={filteredBuses.length + secondaryBuses.length}
+		walthamstowCount={filteredBuses.filter(b => b.destinationType === 'outbound').length}
+		oxfordCount={filteredBuses.filter(b => b.destinationType === 'inbound').length}
 		walthamstowLabel={outboundDestinationName}
 		oxfordLabel={inboundDestinationName}
-		routeName="Route {lineId}"
+		routeName={`Route ${lineId}`}
+		secondaryRouteName={secondaryLineId ? `Route ${secondaryLineId}` : undefined}
 		{lastUpdate}
 		{isLoading}
 		{error}
@@ -378,6 +457,7 @@
 		onToggleWalthamstow={() => showOutbound = !showOutbound}
 		onToggleOxford={() => showInbound = !showInbound}
 		onClickRoute={toggleSearch} 
+		onClearComparison={handleClearComparison}
 	/>
 
 	<!-- Overlay Search -->
@@ -385,9 +465,24 @@
 		<div class="search-overlay" transition:fade={{ duration: 200 }}>
 			<div class="search-container" transition:fly={{ y: 20, duration: 300 }}>
 				<button class="close-btn" onclick={toggleSearch}>✕</button>
-				<SearchPanel compact onselect={() => showSearch = false} />
+				<SearchPanel 
+					compact 
+					showModeToggle
+					currentRoute={lineId}
+					onselect={() => showSearch = false}
+					onRouteSelect={handleRouteSelect}
+				/>
 			</div>
 		</div>
+	{/if}
+
+	<!-- Departure Board Overlay -->
+	{#if selectedStop}
+		<DepartureBoard 
+			stopId={selectedStop.id} 
+			stopName={selectedStop.name} 
+			onclose={() => selectedStop = null} 
+		/>
 	{/if}
 </main>
 

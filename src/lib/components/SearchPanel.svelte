@@ -2,28 +2,51 @@
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	
+	type SearchMode = 'switch' | 'compare';
+	
 	interface Props {
 		compact?: boolean;
+		showModeToggle?: boolean;  // Show Switch/Compare toggle
+		currentRoute?: string;     // Current route for context
 		onselect?: () => void;
+		onRouteSelect?: (routeId: string, mode: SearchMode) => void;
 	}
 	
-	let { compact = false, onselect }: Props = $props();
+	let { 
+		compact = false, 
+		showModeToggle = false,
+		currentRoute,
+		onselect, 
+		onRouteSelect 
+	}: Props = $props();
 	
 	let routeId = $state('');
 	let inputEl: HTMLInputElement | undefined = $state();
+	let mode: SearchMode = $state('switch');
 	
 	const POPULAR_ROUTES = ['55', '73', '38', '8', '243'];
 	
 	function handleSearch(e: Event) {
 		e.preventDefault();
 		if (routeId.trim()) {
-			goto(`/bus/${routeId.trim()}`);
+			if (onRouteSelect) {
+				onRouteSelect(routeId.trim(), mode);
+			} else {
+				goto(`/bus/${routeId.trim()}`);
+			}
 			onselect?.();
 		}
 	}
 	
+	function handleQuickSelect(route: string, e: MouseEvent) {
+		if (onRouteSelect) {
+			e.preventDefault();
+			onRouteSelect(route, mode);
+		}
+		onselect?.();
+	}
+	
 	onMount(() => {
-		// Auto-focus if visible
 		if (inputEl) inputEl.focus();
 	});
 </script>
@@ -37,6 +60,30 @@
 		<p class="subtitle">Real-time interpolated tracking for London Buses</p>
 	{/if}
 	
+	{#if showModeToggle}
+		<div class="mode-toggle">
+			<button 
+				class="mode-btn" 
+				class:active={mode === 'switch'}
+				onclick={() => mode = 'switch'}
+			>
+				🔄 Switch Route
+			</button>
+			<button 
+				class="mode-btn" 
+				class:active={mode === 'compare'}
+				onclick={() => mode = 'compare'}
+			>
+				⚖️ Compare
+			</button>
+		</div>
+		{#if mode === 'compare' && currentRoute}
+			<div class="compare-hint">
+				Adding comparison to Route {currentRoute}
+			</div>
+		{/if}
+	{/if}
+	
 	<form onsubmit={handleSearch} class="search-form">
 		<input 
 			bind:this={inputEl}
@@ -45,14 +92,20 @@
 			placeholder="Enter Route Number (e.g. 55)"
 			class="search-input"
 		/>
-		<button type="submit" class="search-btn">Track</button>
+		<button type="submit" class="search-btn">
+			{mode === 'compare' ? 'Add' : 'Track'}
+		</button>
 	</form>
 	
 	<div class="quick-links">
 		<span class="label">Popular Routes:</span>
 		<div class="links">
 			{#each POPULAR_ROUTES as route}
-				<a href="/bus/{route}" class="route-chip" onclick={() => onselect?.()}>{route}</a>
+				<a 
+					href="/bus/{route}" 
+					class="route-chip" 
+					onclick={(e) => handleQuickSelect(route, e)}
+				>{route}</a>
 			{/each}
 		</div>
 	</div>
@@ -67,7 +120,7 @@
 		border-radius: 24px;
 		width: 100%;
 		max-width: 500px;
-		gap: 2rem;
+		gap: 1.5rem;
 		background: rgba(15, 23, 42, 0.85);
 		backdrop-filter: blur(12px);
 		border: 1px solid rgba(255, 255, 255, 0.1);
@@ -99,7 +152,7 @@
 		-webkit-background-clip: text;
 		-webkit-text-fill-color: transparent;
 		background-clip: text;
-		color: white; /* fallback */
+		color: white;
 		margin: 0;
 	}
 	
@@ -108,6 +161,43 @@
 		font-size: 1.1rem;
 		text-align: center;
 		margin: 0;
+	}
+	
+	/* Mode Toggle */
+	.mode-toggle {
+		display: flex;
+		gap: 0.5rem;
+		width: 100%;
+	}
+	
+	.mode-btn {
+		flex: 1;
+		padding: 0.6rem 1rem;
+		border-radius: 10px;
+		background: rgba(255, 255, 255, 0.05);
+		border: 1px solid rgba(255, 255, 255, 0.1);
+		color: #94a3b8;
+		font-size: 0.9rem;
+		font-weight: 500;
+		cursor: pointer;
+		transition: all 0.2s;
+	}
+	
+	.mode-btn:hover {
+		background: rgba(255, 255, 255, 0.1);
+		color: white;
+	}
+	
+	.mode-btn.active {
+		background: rgba(59, 130, 246, 0.2);
+		border-color: rgba(59, 130, 246, 0.4);
+		color: #60a5fa;
+	}
+	
+	.compare-hint {
+		font-size: 0.8rem;
+		color: #8b5cf6;
+		text-align: center;
 	}
 	
 	.search-form {

@@ -93,6 +93,9 @@ export interface RouteGeometry {
 		name: string;
 		position: LatLng;
 	}[];
+    // Properties from TFL API that we use
+    lineStrings?: [number, number][][];
+    stopPointSequences?: any[];
 }
 
 /** Bus state for visualization */
@@ -101,7 +104,8 @@ export interface BusState {
 	position: LatLng;
 	bearing: number;
 	destination: string;
-	destinationType: 'outbound' | 'inbound' | 'other';
+    // Allow extended types for secondary routes
+	destinationType: 'outbound' | 'inbound' | 'other' | 'outbound-secondary' | 'inbound-secondary';
 	nextStop: string;
 	timeToStation: number;
 }
